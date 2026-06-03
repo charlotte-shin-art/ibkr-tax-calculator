@@ -3,8 +3,13 @@ services:
     name: ibkr-tax-calculator
     runtime: docker
     plan: free
+    repo: https://github.com/charlotte-shin-art/ibkr-tax-calculator
+    branch: master
+    healthCheckPath: /api/health
     envVars:
       - key: EXIMBANK_API_KEY
         sync: false
       - key: PORT
         value: 8000
+      - key: ALLOWED_ORIGINS
+        sync: false
