@@ -1,0 +1,28 @@
+# Environment
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temp
+*.tmp
+inspect_xlsx.py
+
+# 테스트/검증 파일
+test_*.csv
+test_*.py
+verify_*.mjs
+node_modules/
+package-lock.json

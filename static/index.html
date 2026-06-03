@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="IBKR 해외주식 거래내역을 업로드하면 한국 세법에 맞는 양도소득세를 자동 계산합니다. FIFO 선입선출법, 실시간 환율 적용, 다중 연도 지원.">
+    <meta name="theme-color" content="#0a0e1a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+    <title>해외주식 양도소득세 계산기 v2 | IBKR Tax Calculator</title>
+
+    <!-- Open Graph / SNS 공유 -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="해외주식 양도소득세 계산기 | IBKR Tax Calculator">
+    <meta property="og:description" content="IBKR 해외주식 거래내역을 업로드하면 한국 세법에 맞는 양도소득세를 자동 계산합니다. FIFO 선입선출법, 공식 매매기준율 자동 적용.">
+    <meta property="og:locale" content="ko_KR">
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="해외주식 양도소득세 계산기 v2">
+    <meta name="twitter:description" content="IBKR 거래내역 업로드 한 번으로 양도소득세 자동 계산. FIFO, 실시간 환율, Excel 내보내기.">
+
+    <!-- Favicon -->
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💰</text></svg>">
+
+    <!-- Stylesheets -->
+    <link rel="stylesheet" href="/static/css/styles.css">
+
+    <!-- CDN Dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/decimal.js@10.4.3/decimal.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- Header -->
+    <header class="app-header">
+        <div class="container header-content">
+            <div class="app-logo">
+                <div class="app-logo-icon">₩</div>
+                <div>
+                    <div class="app-logo-text">해외주식 양도소득세 계산기</div>
+                    <div class="app-logo-sub">IBKR Tax Calculator for Korean Investors v2</div>
+                </div>
+            </div>
+            <div class="header-status">
+                <div class="status-dot"></div>
+                <span>실시간 환율</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="app-main">
+        <div class="container">
+
+            <!-- Workflow Steps -->
+            <div class="workflow-steps">
+                <div class="step active" id="step-1">
+                    <span class="step-number">1</span>
+                    <span>설정 & 업로드</span>
+                </div>
+                <div class="step-connector"></div>
+                <div class="step" id="step-2">
+                    <span class="step-number">2</span>
+                    <span>파싱 확인</span>
+                </div>
+                <div class="step-connector"></div>
+                <div class="step" id="step-3">
+                    <span class="step-number">3</span>
+                    <span>환율 & FIFO</span>
+                </div>
+                <div class="step-connector"></div>
+                <div class="step" id="step-4">
+                    <span class="step-number">4</span>
+                    <span>결과 & 내보내기</span>
+                </div>
+            </div>
+
+            <!-- Section 1: Configuration & Upload -->
+            <section class="section" id="section-upload">
+
+                <!-- Tax Law Explanation -->
+                <div class="info-banner legal" style="margin-bottom: var(--space-lg);">
+                    <span class="info-banner-icon">⚖️</span>
+                    <div>
+                        <strong>한국 세법상 환율 적용 규정 (소득세법 제97조)</strong><br>
+                        해외주식 양도소득세는 <strong>매수일의 매매기준율</strong>로 취득가액을, <strong>매도일의 매매기준율</strong>로 양도가액을 각각 원화 환산하여 계산합니다.
+                        이는 실제 환전 여부와 무관한 법적 의무사항입니다. 이 도구는 한국수출입은행 공식 매매기준율을 자동 적용합니다.
+                    </div>
+                </div>
+
+                <!-- Configuration Panel -->
+                <div class="config-panel">
+                    <div class="config-group">
+                        <label class="config-label" for="tax-year-select">과세연도 선택</label>
+                        <select id="tax-year-select" class="config-select">
+                            <option value="2025">2025년</option>
+                            <option value="2024">2024년</option>
+                            <option value="2023">2023년</option>
+                            <option value="2022">2022년</option>
+                        </select>
+                    </div>
+                    <div class="config-group">
+                        <label class="config-label">업로드 안내</label>
+                        <div style="font-size: 0.8rem; color: var(--text-secondary); line-height: 1.5;">
+                            해당 과세연도의 매도 건만 계산됩니다.<br>
+                            이전 연도 매수 이력도 함께 올려주세요 (FIFO 계산에 필요).
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Personal Info (for Excel export) -->
+                <div class="personal-info-form">
+                    <div class="form-group">
+                        <label for="input-name">성명</label>
+                        <input type="text" id="input-name" placeholder="홍길동">
+                    </div>
+                    <div class="form-group">
+                        <label for="input-birthdate">생년월일</label>
+                        <input type="text" id="input-birthdate" placeholder="1990-01-01">
+                    </div>
+                    <div class="form-group">
+                        <label for="input-phone">휴대폰번호</label>
+                        <input type="text" id="input-phone" placeholder="010-1234-5678">
+                    </div>
+                </div>
+
+                <!-- Upload Zone -->
+                <div id="upload-zone" class="upload-zone" role="button" tabindex="0" aria-label="IBKR 거래내역 파일 업로드">
+                    <span class="upload-icon">📂</span>
+                    <div class="upload-title">IBKR Activity Statement 업로드</div>
+                    <div class="upload-desc">
+                        파일을 여기에 드래그하거나 클릭하여 선택하세요<br>
+                        <strong>여러 파일을 동시에 업로드할 수 있습니다</strong> (여러 연도 매수 이력 포함)
+                    </div>
+                    <div class="upload-formats">
+                        <span class="format-badge">.CSV</span>
+                        <span class="format-badge">Activity Statement</span>
+                        <span class="format-badge">Flex Query</span>
+                        <span class="format-badge">다중 파일</span>
+                    </div>
+                    <input type="file" id="file-input" class="upload-input" accept=".csv,.txt" multiple>
+                </div>
+
+                <!-- File List -->
+                <div id="file-list" class="file-list"></div>
+
+                <!-- Info Banner -->
+                <div class="info-banner tip" style="margin-top: var(--space-lg);">
+                    <span class="info-banner-icon">💡</span>
+                    <div>
+                        <strong>IBKR Flex Query 권장</strong><br>
+                        Client Portal > Performance & Reports > Flex Queries에서
+                        Trades 섹션을 선택하여 CSV로 내보내면 더 정확한 파싱이 가능합니다.
+                        기본 Activity Statement CSV도 지원합니다.<br><br>
+                        <strong>다중 연도 팁:</strong> 2022~2025년 전체 기간의 거래 파일을 모두 올리면
+                        이전 연도 매수분이 FIFO로 자동 매칭됩니다.
+                    </div>
+                </div>
+            </section>
+
+            <!-- Section 2: Parse Results -->
+            <section class="section" id="section-parse-results">
+                <h2 class="section-title">
+                    <span class="icon">📋</span>
+                    파싱된 거래 내역
+                </h2>
+                <div id="parse-summary" style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: var(--space-md);"></div>
+
+                <div class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>종목</th>
+                                <th class="text-center">구분</th>
+                                <th>거래일</th>
+                                <th class="text-center">수량</th>
+                                <th class="text-right">가격 (USD)</th>
+                                <th class="text-right">수수료 (USD)</th>
+                                <th class="text-center">대상</th>
+                            </tr>
+                        </thead>
+                        <tbody id="parse-results-tbody"></tbody>
+                    </table>
+                </div>
+
+                <div style="margin-top: var(--space-lg); text-align: center;">
+                    <button id="btn-calculate" class="btn btn-primary" disabled>
+                        📊 양도소득세 계산 시작
+                    </button>
+                </div>
+            </section>
+
+            <!-- Section 3: FX Progress -->
+            <section class="section" id="section-fx-progress">
+                <h2 class="section-title">
+                    <span class="icon">💱</span>
+                    환율 조회 & FIFO 매칭
+                </h2>
+                <div class="progress-container visible">
+                    <div class="progress-header">
+                        <span id="progress-label" class="progress-label">환율 조회 준비 중...</span>
+                        <span id="progress-value" class="progress-value">0%</span>
+                    </div>
+                    <div class="progress-bar">
+                        <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <div class="info-banner warning" style="margin-top: var(--space-md);">
+                    <span class="info-banner-icon">⚠️</span>
+                    <div>
+                        <strong>한국수출입은행 API 사용</strong><br>
+                        공식 매매기준율(deal_bas_r)을 조회합니다.
+                        공휴일/주말은 직전 영업일 환율이 자동 적용됩니다.
+                    </div>
+                </div>
+            </section>
+
+            <!-- Section 4: Dashboard -->
+            <section class="section" id="section-dashboard">
+                <h2 class="section-title">
+                    <span class="icon">📊</span>
+                    양도소득세 계산 결과
+                    <span id="tax-year-badge" style="font-size: 0.75rem; font-weight: 500; background: var(--accent-gold-soft); color: var(--accent-gold); padding: 2px 10px; border-radius: var(--radius-full); margin-left: auto;"></span>
+                </h2>
+
+                <!-- KPI Cards -->
+                <div class="kpi-grid">
+                    <div class="kpi-card gold">
+                        <div class="kpi-label">총 양도가액</div>
+                        <div id="kpi-sell-revenue" class="kpi-value">-</div>
+                        <div id="kpi-sell-sub" class="kpi-sub">-</div>
+                    </div>
+                    <div class="kpi-card blue">
+                        <div class="kpi-label">총 취득가액</div>
+                        <div id="kpi-buy-cost" class="kpi-value">-</div>
+                        <div id="kpi-buy-sub" class="kpi-sub">-</div>
+                    </div>
+                    <div class="kpi-card emerald">
+                        <div class="kpi-label">양도소득금액</div>
+                        <div id="kpi-gain" class="kpi-value">-</div>
+                        <div id="kpi-gain-sub" class="kpi-sub">-</div>
+                    </div>
+                    <div class="kpi-card purple">
+                        <div class="kpi-label">환율 영향</div>
+                        <div id="kpi-fx-impact" class="kpi-value">-</div>
+                        <div id="kpi-fx-sub" class="kpi-sub">-</div>
+                    </div>
+                    <div class="kpi-card red">
+                        <div class="kpi-label">예상 세액</div>
+                        <div id="kpi-tax" class="kpi-value">-</div>
+                        <div id="kpi-tax-sub" class="kpi-sub">-</div>
+                    </div>
+                </div>
+
+                <!-- Chart -->
+                <div class="card" style="margin-bottom: var(--space-xl);">
+                    <h3 style="font-size: 0.95rem; font-weight: 600; margin-bottom: var(--space-md);">
+                        종목별 양도소득 분석
+                    </h3>
+                    <div class="chart-container">
+                        <canvas id="ticker-chart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Warnings -->
+                <div id="warnings-container" class="hidden" style="margin-bottom: var(--space-lg);">
+                    <div class="info-banner warning">
+                        <span class="info-banner-icon">⚠️</span>
+                        <div>
+                            <strong>주의 사항</strong>
+                            <ul class="warnings-list" style="margin-top: var(--space-sm); padding-left: var(--space-lg); font-size: 0.8rem;"></ul>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- FIFO Detail Table (Collapsible) -->
+                <div id="detail-collapsible" class="collapsible">
+                    <div id="toggle-details" class="collapsible-header">
+                        <span>📝 FIFO 매칭 상세 내역</span>
+                        <span class="collapsible-icon">▼</span>
+                    </div>
+                    <div class="collapsible-body">
+                        <div class="collapsible-content">
+                            <div class="table-container">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>종목</th>
+                                            <th class="text-center">수량</th>
+                                            <th>매수일</th>
+                                            <th class="text-right">매수가($)</th>
+                                            <th class="text-right">매수환율</th>
+                                            <th class="text-right">취득가액(₩)</th>
+                                            <th>매도일</th>
+                                            <th class="text-right">매도가($)</th>
+                                            <th class="text-right">매도환율</th>
+                                            <th class="text-right">양도가액(₩)</th>
+                                            <th class="text-right">손익(₩)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="matched-lots-tbody"></tbody>
+                                    <tfoot id="matched-lots-tfoot"></tfoot>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Remaining Lots (Collapsible) -->
+                <div id="remaining-collapsible" class="collapsible">
+                    <div id="toggle-remaining" class="collapsible-header">
+                        <span>📦 미매도 잔고 (FIFO 기준 보유 현황)</span>
+                        <span class="collapsible-icon">▼</span>
+                    </div>
+                    <div class="collapsible-body">
+                        <div class="collapsible-content">
+                            <div id="remaining-lots-container"></div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Section 5: Export -->
+            <section class="section" id="section-export">
+                <h2 class="section-title">
+                    <span class="icon">📥</span>
+                    내보내기
+                </h2>
+
+                <div class="export-options">
+                    <div id="export-tax-form" class="export-card" role="button" tabindex="0">
+                        <div class="export-card-icon">📊</div>
+                        <div class="export-card-title">세무법인 양식 Excel</div>
+                        <div class="export-card-desc">퍼스트원 세무법인 양식에 맞춘 Excel 파일</div>
+                    </div>
+                    <div id="export-detail-csv" class="export-card" role="button" tabindex="0">
+                        <div class="export-card-icon">📋</div>
+                        <div class="export-card-title">FIFO 상세 CSV</div>
+                        <div class="export-card-desc">선입선출 매칭 상세 내역 (감사 추적용)</div>
+                    </div>
+                    <div id="export-summary-csv" class="export-card" role="button" tabindex="0">
+                        <div class="export-card-icon">📈</div>
+                        <div class="export-card-title">종목별 요약 CSV</div>
+                        <div class="export-card-desc">종목별 양도소득 요약 보고서</div>
+                    </div>
+                </div>
+
+                <div class="info-banner tip" style="margin-top: var(--space-lg);">
+                    <span class="info-banner-icon">📌</span>
+                    <div>
+                        <strong>세무사 제출 안내</strong><br>
+                        "세무법인 양식 Excel"을 다운로드하여 성명/생년월일/연락처를 확인한 후
+                        세무사무실에 제출하세요. 이 파일은 퍼스트원 세무법인의 양식과 호환됩니다.
+                    </div>
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer style="text-align: center; padding: var(--space-xl); color: var(--text-muted); font-size: 0.75rem; border-top: 1px solid var(--bg-glass-border);">
+        <p>이 도구의 계산 결과는 참고용이며, 최종 세금 신고는 반드시 세무 전문가와 상담하세요.</p>
+        <p style="margin-top: var(--space-xs);">환율 출처: 한국수출입은행 매매기준율 | FIFO 선입선출법 적용 | 소득세법 제97조 준거</p>
+    </footer>
+
+    <!-- App Script (ES Module) -->
+    <script type="module" src="/static/js/app.js"></script>
+
+</body>
+</html>

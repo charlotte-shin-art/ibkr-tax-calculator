@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: ibkr-tax-calculator
+    runtime: docker
+    plan: free
+    envVars:
+      - key: EXIMBANK_API_KEY
+        sync: false
+      - key: PORT
+        value: 8000
