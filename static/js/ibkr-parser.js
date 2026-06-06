@@ -284,14 +284,14 @@ export class IBKRParser {
         // MM/DD/YYYY 또는 DD/MM/YYYY (첫 필드가 12 초과면 DD/MM/YYYY로 판별)
         else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(datePart)) {
             const parts = datePart.split('/');
-            if (parseInt(parts[0]) > 12) {
+            if (parseInt(parts[0], 10) > 12) {
                 // DD/MM/YYYY (유럽 형식)
                 [day, month, year] = parts;
             } else {
                 // MM/DD/YYYY (미국 형식 - IBKR 기본)
                 [month, day, year] = parts;
                 // 모호성 경고: 양쪽 모두 12 이하일 때
-                if (parseInt(parts[1]) <= 12 && parseInt(parts[0]) !== parseInt(parts[1])) {
+                if (parseInt(parts[1], 10) <= 12 && parseInt(parts[0], 10) !== parseInt(parts[1], 10)) {
                     // 이 경고는 호출자가 수집할 수 있도록 별도로 처리
                     IBKRParser._lastDateWarning =
                         `날짜 '${datePart}'이(가) MM/DD/YYYY로 해석되었습니다. ` +
@@ -306,9 +306,9 @@ export class IBKRParser {
         }
 
         // 유효성 검증
-        const yearNum = parseInt(year);
-        const monthNum = parseInt(month);
-        const dayNum = parseInt(day);
+        const yearNum = parseInt(year, 10);
+        const monthNum = parseInt(month, 10);
+        const dayNum = parseInt(day, 10);
 
         if (yearNum < 2000 || yearNum > 2100 || monthNum < 1 || monthNum > 12 || dayNum < 1 || dayNum > 31) {
             return null;

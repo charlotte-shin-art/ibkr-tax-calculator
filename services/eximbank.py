@@ -20,9 +20,10 @@ class EximbankAPIError(Exception):
 class EximbankService:
     """한국수출입은행 Open API를 통한 환율 조회 서비스.
 
-    - 매매기준율(deal_bas_r) 기준으로 USD/KRW 환율을 반환.
+    - 매매기준율(deal_bas_r) 기준으로 다중 통화(USD, EUR 등) 환율을 반환.
     - 공휴일/주말 fallback: 환율 데이터가 없으면 직전 영업일까지 역추적 (최대 7일).
     - 인메모리 캐시로 동일 날짜 재요청 방지.
+    - 한 번의 API 호출로 모든 통화 환율을 캐시하여 추가 호출 없이 다중 통화 지원.
     """
 
     def __init__(self, api_key: str):
@@ -32,7 +33,8 @@ class EximbankService:
                 ".env 파일의 EXIMBANK_API_KEY를 설정해주세요."
             )
         self.api_key = api_key
-        self._cache: dict[str, dict] = {}  # {date_str: {rate, actual_date}}
+        # 다중 통화 캐시: {date_str: {currency_code: {rate, rate_decimal, currency}}}
+        self._multi_cache: dict[str, dict[str, dict]] = {}
         self._client = httpx.AsyncClient(timeout=15.0)
 
     async def close(self):
@@ -40,27 +42,47 @@ class EximbankService:
         await self._client.aclose()
 
     async def get_usd_krw_rate(self, date_str: str) -> dict:
-        """특정 날짜의 USD/KRW 매매기준율 조회.
+        """특정 날짜의 USD/KRW 매매기준율 조회 (하위 호환).
 
         Args:
             date_str: 조회 날짜 (YYYYMMDD 형식)
 
         Returns:
             {
-                "rate": "1,234.5",       # 매매기준율 (쉼표 포함 원본)
-                "rate_decimal": "1234.5", # Decimal 변환용 문자열
-                "date": "20250118",       # 요청 날짜
-                "actual_date": "20250117",# 실제 환율 날짜 (fallback 시 다를 수 있음)
+                "rate": "1,234.5",
+                "rate_decimal": "1234.5",
+                "date": "20250118",
+                "actual_date": "20250117",
+                "currency": "USD"
+            }
+        """
+        return await self.get_rate_for_currency(date_str, "USD")
+
+    async def get_rate_for_currency(self, date_str: str, currency: str = "USD") -> dict:
+        """특정 날짜의 지정 통화 매매기준율 조회.
+
+        Args:
+            date_str: 조회 날짜 (YYYYMMDD 형식)
+            currency: 통화 코드 (USD, EUR, JPY 등)
+
+        Returns:
+            {
+                "rate": "1,234.5",
+                "rate_decimal": "1234.5",
+                "date": "20250118",
+                "actual_date": "20250117",
                 "currency": "USD"
             }
 
         Raises:
             EximbankAPIError: API 호출 실패 또는 환율 데이터 없음
         """
-        # 캐시 확인
-        if date_str in self._cache:
-            logger.info(f"캐시 히트: {date_str}")
-            return self._cache[date_str]
+        currency = currency.upper()
+
+        # 다중 통화 캐시 확인
+        if date_str in self._multi_cache and currency in self._multi_cache[date_str]:
+            logger.info(f"캐시 히트: {date_str}/{currency}")
+            return self._multi_cache[date_str][currency]
 
         # 공휴일/주말 fallback: 최대 7일 역추적
         target_date = datetime.strptime(date_str, "%Y%m%d")
@@ -69,57 +91,95 @@ class EximbankService:
             check_date_str = check_date.strftime("%Y%m%d")
 
             # 이미 캐시에 있으면 재사용
-            if check_date_str in self._cache and offset > 0:
-                result = {
-                    **self._cache[check_date_str],
-                    "date": date_str,  # 원래 요청 날짜 유지
-                }
-                self._cache[date_str] = result
-                logger.info(f"Fallback 캐시 히트: {date_str} -> {check_date_str}")
-                return result
+            if check_date_str in self._multi_cache and offset > 0:
+                if currency in self._multi_cache[check_date_str]:
+                    result = {
+                        **self._multi_cache[check_date_str][currency],
+                        "date": date_str,
+                    }
+                    # 원래 날짜에도 캐시
+                    if date_str not in self._multi_cache:
+                        self._multi_cache[date_str] = {}
+                    self._multi_cache[date_str][currency] = result
+                    logger.info(f"Fallback 캐시 히트: {date_str}/{currency} -> {check_date_str}")
+                    return result
 
-            rate_data = await self._fetch_rate_from_api(check_date_str)
-            if rate_data is not None:
-                result = {
-                    **rate_data,
-                    "date": date_str,
-                    "actual_date": check_date_str,
-                }
-                # 양쪽 날짜 모두 캐시
-                self._cache[date_str] = result
-                self._cache[check_date_str] = result
+            all_rates = await self._fetch_all_rates_from_api(check_date_str)
+            if all_rates is not None:
+                # 모든 통화를 캐시에 저장
+                if check_date_str not in self._multi_cache:
+                    self._multi_cache[check_date_str] = {}
+                if date_str not in self._multi_cache:
+                    self._multi_cache[date_str] = {}
+
+                for cur_code, rate_data in all_rates.items():
+                    entry = {
+                        **rate_data,
+                        "date": date_str,
+                        "actual_date": check_date_str,
+                    }
+                    self._multi_cache[check_date_str][cur_code] = entry
+                    self._multi_cache[date_str][cur_code] = entry
+
                 if offset > 0:
                     logger.info(
                         f"Fallback 적용: {date_str} -> {check_date_str} (영업일 -{offset}일)"
                     )
-                return result
+
+                if currency in all_rates:
+                    return self._multi_cache[date_str][currency]
+                else:
+                    # 요청한 통화가 이 날짜의 응답에 없음
+                    raise EximbankAPIError(
+                        f"{date_str} 기준 {currency} 환율 데이터가 수출입은행 응답에 포함되어 있지 않습니다."
+                    )
 
         raise EximbankAPIError(
-            f"{date_str} 기준 7일 이내에 USD/KRW 환율 데이터를 찾을 수 없습니다."
+            f"{date_str} 기준 7일 이내에 {currency}/KRW 환율 데이터를 찾을 수 없습니다."
         )
 
-    async def get_rates_batch(self, date_list: list[str]) -> dict[str, dict]:
-        """여러 날짜의 환율을 일괄 조회.
+    async def get_rates_batch(self, date_list: list[str], currencies: list[str] | None = None) -> dict[str, dict]:
+        """여러 날짜의 환율을 일괄 조회 (다중 통화 지원).
 
         Args:
             date_list: 날짜 목록 (YYYYMMDD 형식)
+            currencies: 필요한 통화 코드 목록 (기본값: ["USD"])
 
         Returns:
-            {date_str: rate_data, ...}
+            currencies가 ["USD"]만이면 (하위 호환):
+                {date_str: {rate, rate_decimal, ...}, ...}
+            currencies가 여러 개이면:
+                {date_str: {USD: {rate, ...}, EUR: {rate, ...}}, ...}
         """
+        if currencies is None:
+            currencies = ["USD"]
+        currencies = [c.upper() for c in currencies]
+        single_currency = len(currencies) == 1
+
         results = {}
         for date_str in date_list:
-            try:
-                results[date_str] = await self.get_usd_krw_rate(date_str)
-            except EximbankAPIError as e:
-                results[date_str] = {"error": str(e), "date": date_str}
+            if single_currency:
+                # 하위 호환: 단일 통화일 때 기존 구조 유지
+                try:
+                    results[date_str] = await self.get_rate_for_currency(date_str, currencies[0])
+                except EximbankAPIError as e:
+                    results[date_str] = {"error": str(e), "date": date_str}
+            else:
+                # 다중 통화: 통화별 결과 반환
+                currency_results = {}
+                for currency in currencies:
+                    try:
+                        currency_results[currency] = await self.get_rate_for_currency(date_str, currency)
+                    except EximbankAPIError as e:
+                        currency_results[currency] = {"error": str(e), "date": date_str, "currency": currency}
+                results[date_str] = currency_results
         return results
 
-    async def _fetch_rate_from_api(self, date_str: str) -> Optional[dict]:
-        """수출입은행 API에서 환율 데이터 직접 조회 (내부용).
+    async def _fetch_all_rates_from_api(self, date_str: str) -> Optional[dict[str, dict]]:
+        """수출입은행 API에서 모든 통화의 환율 데이터를 조회 (내부용).
 
         Returns:
-            USD 환율 데이터 dict 또는 None (데이터 없음)
+            {currency_code: {rate, rate_decimal, currency}, ...} 또는 None
         """
         params = {
             "authkey": self.api_key,
@@ -150,7 +210,6 @@ class EximbankService:
         if isinstance(data, dict):
             result_code = data.get("result")
             if result_code is not None and str(result_code) != "1":
-                # 수출입은행 API 에러 코드별 메시지
                 error_messages = {
                     "2": "인증키 오류: EXIMBANK_API_KEY가 유효하지 않습니다. 수출입은행 포털에서 인증키를 확인해주세요.",
                     "3": "데이터 없음: 해당 날짜의 환율 데이터가 존재하지 않습니다.",
@@ -166,37 +225,50 @@ class EximbankService:
                 )
             return None
 
-        # USD 환율 찾기
+        # 모든 통화의 환율을 수집
+        all_rates = {}
         for item in data:
             cur_unit = item.get("cur_unit", "")
-            if cur_unit == "USD":
-                deal_bas_r = item.get("deal_bas_r", "")
-                if not deal_bas_r:
-                    logger.warning(f"deal_bas_r 비어있음: {date_str}")
-                    return None
+            if not cur_unit:
+                continue
+            deal_bas_r = item.get("deal_bas_r", "")
+            if not deal_bas_r:
+                continue
 
-                # 쉼표 제거 후 유효성 검증
-                rate_clean = deal_bas_r.replace(",", "")
-                try:
-                    Decimal(rate_clean)  # 변환 가능한지 검증만
-                except InvalidOperation:
-                    logger.error(f"환율 파싱 실패: '{deal_bas_r}' ({date_str})")
-                    raise EximbankAPIError(
-                        f"환율 데이터 파싱 실패: '{deal_bas_r}'"
-                    )
+            # 쉼표 제거 후 유효성 검증
+            rate_clean = deal_bas_r.replace(",", "")
+            try:
+                Decimal(rate_clean)
+            except InvalidOperation:
+                logger.warning(f"환율 파싱 실패: '{deal_bas_r}' ({date_str}/{cur_unit})")
+                continue
 
-                return {
-                    "rate": deal_bas_r,
-                    "rate_decimal": rate_clean,
-                    "currency": "USD",
-                }
+            # JPY(100), IDR(100) 등 100단위 통화는 cur_unit에 "(100)" 포함
+            # 예: "JPY(100)" -> 100엔당 환율이므로 1엔당으로 변환 필요
+            base_currency = cur_unit.split("(")[0].strip()
+            unit_multiplier = 1
+            if "100" in cur_unit:
+                unit_multiplier = 100
 
-        logger.debug(f"USD 데이터 없음: {date_str}")
-        return None
+            actual_rate = str(Decimal(rate_clean) / unit_multiplier) if unit_multiplier > 1 else rate_clean
+
+            all_rates[base_currency] = {
+                "rate": deal_bas_r,
+                "rate_decimal": actual_rate,
+                "currency": base_currency,
+            }
+
+        if not all_rates:
+            logger.debug(f"환율 데이터 없음: {date_str}")
+            return None
+
+        return all_rates
 
     def get_cache_stats(self) -> dict:
         """캐시 통계 반환"""
+        multi_count = sum(len(v) for v in self._multi_cache.values())
         return {
-            "cached_dates": len(self._cache),
-            "dates": sorted(self._cache.keys()),
+            "cached_dates": len(self._multi_cache),
+            "cached_entries": multi_count,
+            "dates": sorted(self._multi_cache.keys()),
         }

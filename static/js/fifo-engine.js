@@ -1,10 +1,11 @@
 /**
- * FIFO (First-In, First-Out) 선입선출 매칭 엔진 v2
- * ================================================
+ * FIFO (First-In, First-Out) 선입선출 매칭 엔진 v2.1
+ * ==================================================
  * 한국 세법에 따라 먼저 매수한 주식부터 순차적으로 매도한 것으로 간주하여
  * 양도차익을 계산합니다.
  *
- * v2 개선사항:
+ * v2.1 개선사항:
+ *  - 다중 통화 지원: 거래 통화(USD, EUR 등)별로 올바른 환율 적용
  *  - 과세연도(taxYear) 필터링: 매수는 전체 연도 처리, 매도는 해당 연도만
  *  - 이전 연도 매수분이 자연스럽게 FIFO 큐에서 매칭됨
  *
@@ -13,6 +14,8 @@
  *  - Sell 시 가장 오래된 Buy Lot부터 매칭
  *  - 한 Sell이 여러 Buy Lot에 걸쳐 매칭 가능 (부분 매칭)
  *  - 모든 수치는 Decimal.js로 처리 (금융 정밀도)
+ *
+ * fxRates 구조: { dateYMD: { currency: { rate_decimal: "1234.5", ... } } }
  *
  * 의존성: decimal.js (전역 Decimal 객체)
  */
@@ -31,8 +34,8 @@ export class FIFOEngine {
      * 거래 데이터 배열을 시간순으로 정렬 후 FIFO 매칭을 수행합니다.
      *
      * @param {Array} trades - IBKRParser의 파싱 결과 배열
-     * @param {Object} fxRates - { dateYMD: { rate_decimal: "1234.5", ... } }
-     * @param {Object} options - { taxYear: 2025 } (optional)
+     * @param {Object} fxRates - { dateYMD: { currency: { rate_decimal: "1234.5", ... } } }
+     * @param {Object} options - { taxYear: 2026 } (optional)
      * @returns {{ matchedLots: Array, remainingLots: Object, warnings: string[], stats: Object }}
      */
     process(trades, fxRates, options = {}) {
@@ -88,6 +91,7 @@ export class FIFOEngine {
                     commissionUSD: lot.unitCommission.toString(),
                     fxRate: lot.fxRate.toString(),
                     costKRW: lot.remainingQty.mul(lot.price.plus(lot.unitCommission)).mul(lot.fxRate).toFixed(0),
+                    currency: lot.currency || 'USD',
                 }));
             }
         }
@@ -111,6 +115,7 @@ export class FIFOEngine {
     _processBuy(trade, fxRates) {
         const D = Decimal;
         const ticker = trade.ticker;
+        const currency = (trade.currency || 'USD').toUpperCase();
 
         if (!this.buyQueues.has(ticker)) {
             this.buyQueues.set(ticker, []);
@@ -121,18 +126,8 @@ export class FIFOEngine {
         const totalCommission = new D(trade.commission);
         const unitCommission = quantity.gt(0) ? totalCommission.div(quantity) : new D(0);
 
-        // 환율 조회
-        const fxData = fxRates[trade.dateYMD];
-        let fxRate;
-        if (fxData && fxData.rate_decimal) {
-            fxRate = new D(fxData.rate_decimal);
-        } else {
-            this.warnings.push(
-                `⚠️ [환율 누락] ${ticker} 매수일 ${trade.date}의 환율 데이터를 찾을 수 없습니다. ` +
-                `해당 거래의 취득가액이 0원으로 계산되어 최종 세액이 부정확할 수 있습니다.`
-            );
-            fxRate = new D(0);
-        }
+        // 환율 조회 (다중 통화: fxRates[date][currency])
+        const fxRate = this._getFxRate(fxRates, trade.dateYMD, currency, ticker, trade.date, '매수');
 
         this.buyQueues.get(ticker).push({
             date: trade.date,
@@ -143,6 +138,7 @@ export class FIFOEngine {
             unitCommission,
             totalCommission,
             fxRate,
+            currency,
             _lineNumber: trade._lineNumber,
         });
     }
@@ -189,6 +185,7 @@ export class FIFOEngine {
     _processSell(trade, fxRates) {
         const D = Decimal;
         const ticker = trade.ticker;
+        const currency = (trade.currency || 'USD').toUpperCase();
 
         const queue = this.buyQueues.get(ticker);
         if (!queue || queue.length === 0) {
@@ -206,18 +203,8 @@ export class FIFOEngine {
             ? sellTotalCommission.div(new D(trade.quantity))
             : new D(0);
 
-        // 매도일 환율
-        const sellFxData = fxRates[trade.dateYMD];
-        let sellFxRate;
-        if (sellFxData && sellFxData.rate_decimal) {
-            sellFxRate = new D(sellFxData.rate_decimal);
-        } else {
-            this.warnings.push(
-                `⚠️ [환율 누락] ${ticker} 매도일 ${trade.date}의 환율 데이터를 찾을 수 없습니다. ` +
-                `해당 거래의 양도가액이 0원으로 계산되어 최종 세액이 부정확할 수 있습니다.`
-            );
-            sellFxRate = new D(0);
-        }
+        // 매도일 환율 (다중 통화 지원)
+        const sellFxRate = this._getFxRate(fxRates, trade.dateYMD, currency, ticker, trade.date, '매도');
 
         // FIFO 매칭: 가장 오래된 Buy Lot부터
         while (sellQtyRemaining.gt(0)) {
@@ -234,18 +221,30 @@ export class FIFOEngine {
             const buyLot = queue[lotIdx];
             const matchQty = D.min(sellQtyRemaining, buyLot.remainingQty);
 
+            // 통화 불일치 경고: 매수 Lot의 통화와 매도 통화가 다른 경우
+            if (buyLot.currency && buyLot.currency !== currency) {
+                this.warnings.push(
+                    `⚠️ [통화 불일치] ${ticker}: 매수(${buyLot.date})는 ${buyLot.currency}, ` +
+                    `매도(${trade.date})는 ${currency}로 거래되었습니다. ` +
+                    `각각의 통화별 환율이 적용되었으나, 원본 데이터를 확인해주세요.`
+                );
+            }
+
             // ===== 한국 세법 계산 공식 (소득세법 제97조) =====
             // 양도가액 (KRW) = 주당매도가 * 수량 * 매도일환율 (순수 매도대금)
+            // → 매도 통화(currency)의 환율을 사용
             const sellRevenueKRW = matchQty
                 .mul(sellPrice)
                 .mul(sellFxRate);
 
             // 취득가액 (KRW) = 주당매수가 * 수량 * 매수일환율 (순수 매수대금)
+            // → 매수 통화(buyLot.currency)의 환율을 사용
             const buyCostKRW = matchQty
                 .mul(buyLot.price)
                 .mul(buyLot.fxRate);
 
             // 필요경비 (KRW) = 매수수수료(KRW) + 매도수수료(KRW) (별도 항목)
+            // → 각각 해당 통화의 환율 적용
             const buyCommKRW = buyLot.unitCommission.mul(matchQty).mul(buyLot.fxRate);
             const sellCommKRW = sellUnitCommission.mul(matchQty).mul(sellFxRate);
             const expenseKRW = buyCommKRW.plus(sellCommKRW);
@@ -253,19 +252,20 @@ export class FIFOEngine {
             // 양도소득금액 = 양도가액 - 취득가액 - 필요경비
             const gainKRW = sellRevenueKRW.minus(buyCostKRW).minus(expenseKRW);
 
-            // 순수 USD 손익 (환율 제외, 비교용)
-            const pureUSDGain = matchQty.mul(
+            // 순수 거래통화 손익 (환율 제외, 비교용)
+            const pureForeignGain = matchQty.mul(
                 sellPrice.minus(sellUnitCommission)
                     .minus(buyLot.price.plus(buyLot.unitCommission))
             );
 
             // 환율 영향분
-            const fxImpactKRW = gainKRW.minus(pureUSDGain.mul(sellFxRate));
+            const fxImpactKRW = gainKRW.minus(pureForeignGain.mul(sellFxRate));
 
             this.matchedLots.push({
                 ticker,
                 matchQty: matchQty.toString(),
-                // 매도 정보
+                currency: currency,
+                // 매도 정보 (필드명은 하위 호환을 위해 USD 유지, 실제로는 거래 통화)
                 sellDate: trade.date,
                 sellDateYMD: trade.dateYMD,
                 sellPriceUSD: sellPrice.toString(),
@@ -283,7 +283,7 @@ export class FIFOEngine {
                 expenseKRW: expenseKRW.toFixed(0),
                 // 손익
                 gainKRW: gainKRW.toFixed(0),
-                pureUSDGain: pureUSDGain.toString(),
+                pureUSDGain: pureForeignGain.toString(),
                 fxImpactKRW: fxImpactKRW.toFixed(0),
             });
 
@@ -291,6 +291,45 @@ export class FIFOEngine {
             buyLot.remainingQty = buyLot.remainingQty.minus(matchQty);
             sellQtyRemaining = sellQtyRemaining.minus(matchQty);
         }
+    }
+
+    /**
+     * 다중 통화 fxRates 구조에서 올바른 환율을 추출합니다.
+     * @param {Object} fxRates - { dateYMD: { currency: { rate_decimal: "1234.5" } } }
+     * @param {string} dateYMD - YYYYMMDD
+     * @param {string} currency - 통화 코드
+     * @param {string} ticker - 종목 (경고 메시지용)
+     * @param {string} date - ISO 날짜 (경고 메시지용)
+     * @param {string} type - '매수' 또는 '매도' (경고 메시지용)
+     * @returns {Decimal} 환율
+     */
+    _getFxRate(fxRates, dateYMD, currency, ticker, date, type) {
+        const D = Decimal;
+        const dateData = fxRates[dateYMD];
+        if (!dateData) {
+            this.warnings.push(
+                `⚠️ [환율 누락] ${ticker} ${type}일 ${date}의 환율 데이터를 찾을 수 없습니다. ` +
+                `해당 거래의 금액이 0원으로 계산되어 최종 세액이 부정확할 수 있습니다.`
+            );
+            return new D(0);
+        }
+
+        // 다중 통화 구조: { currency: { rate_decimal: ... } }
+        const currencyData = dateData[currency];
+        if (currencyData && currencyData.rate_decimal) {
+            return new D(currencyData.rate_decimal);
+        }
+
+        // 단일 통화 폴백 (하위 호환): { rate_decimal: ... }
+        if (dateData.rate_decimal) {
+            return new D(dateData.rate_decimal);
+        }
+
+        this.warnings.push(
+            `⚠️ [환율 누락] ${ticker} ${type}일 ${date}의 ${currency} 환율을 찾을 수 없습니다. ` +
+            `해당 거래의 금액이 0원으로 계산됩니다.`
+        );
+        return new D(0);
     }
 
     /**

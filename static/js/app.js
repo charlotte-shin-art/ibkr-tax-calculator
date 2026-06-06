@@ -26,8 +26,33 @@ class App {
         this.calcResult = null;
         this.currentStep = 1;
 
+        this._initTaxYearSelect();
         this._bindEvents();
         this._updateStepUI(1);
+    }
+
+    /**
+     * 과세연도 선택지 동적 생성 (현재 연도 기준 자동 확장)
+     */
+    _initTaxYearSelect() {
+        const select = document.getElementById('tax-year-select');
+        if (!select) return;
+
+        select.innerHTML = ''; // 기존 항목 초기화
+
+        const currentYear = new Date().getFullYear();
+        const baseYear = 2022; // 지원 시작 연도
+
+        for (let year = currentYear; year >= baseYear; year--) {
+            const option = document.createElement('option');
+            option.value = year;
+            if (year === currentYear) {
+                option.textContent = `${year}년 (중간 가계산)`;
+            } else {
+                option.textContent = `${year}년`;
+            }
+            select.appendChild(option);
+        }
     }
 
     /**
@@ -254,11 +279,16 @@ class App {
         const seen = new Set();
 
         for (const f of this.uploadedFiles) {
+            const keyCounts = new Map();
             for (const trade of f.trades) {
                 // 중복 키: ticker + action + date + quantity + price
-                const key = `${trade.ticker}|${trade.action}|${trade.date}|${trade.quantity}|${trade.price}`;
-                if (!seen.has(key)) {
-                    seen.add(key);
+                const baseKey = `${trade.ticker}|${trade.action}|${trade.date}|${trade.quantity}|${trade.price}`;
+                const count = keyCounts.get(baseKey) || 0;
+                keyCounts.set(baseKey, count + 1);
+
+                const uniqueKey = `${baseKey}#${count}`;
+                if (!seen.has(uniqueKey)) {
+                    seen.add(uniqueKey);
                     all.push(trade);
                 }
             }
@@ -282,12 +312,13 @@ class App {
         const tbody = document.getElementById('parse-results-tbody');
         tbody.innerHTML = '';
 
-        const f = TaxCalculator.formatUSD;
+        const fp = TaxCalculator.formatPrice;
         const taxYear = this._getSelectedTaxYear();
 
         for (const trade of this.allTrades) {
             const actionClass = trade.action === 'BUY' ? 'buy' : 'sell';
             const actionLabel = trade.action === 'BUY' ? '매수' : '매도';
+            const cur = (trade.currency || 'USD').toUpperCase();
 
             // 과세 대상 여부 표시
             const tradeYear = parseInt(trade.date.substring(0, 4), 10);
@@ -309,8 +340,9 @@ class App {
                 <td class="${actionClass} text-center">${actionLabel}</td>
                 <td>${esc(trade.date)}</td>
                 <td class="text-center">${esc(trade.quantity)}</td>
-                <td class="text-right">${f(trade.price)}</td>
-                <td class="text-right">${f(trade.commission)}</td>
+                <td class="text-right">${fp(trade.price, cur)}</td>
+                <td class="text-right">${fp(trade.commission, cur)}</td>
+                <td class="text-center">${esc(cur)}</td>
                 <td class="text-center">${targetLabel}</td>
             `;
             tbody.appendChild(tr);
@@ -342,7 +374,8 @@ class App {
      */
     _getSelectedTaxYear() {
         const select = document.getElementById('tax-year-select');
-        return parseInt(select?.value || '2025', 10);
+        const currentYear = new Date().getFullYear();
+        return parseInt(select?.value || currentYear, 10);
     }
 
     /**

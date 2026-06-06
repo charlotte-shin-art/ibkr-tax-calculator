@@ -131,7 +131,7 @@ def create_manual():
     pdf.ln(30)
     pdf.set_font("Malgun", "", 9)
     pdf.set_text_color(150, 150, 150)
-    pdf.cell(0, 6, "Version 2.0  |  2025", align="C", ln=True)
+    pdf.cell(0, 6, "Version 2.0  |  2026", align="C", ln=True)
 
     # ===== 목차 =====
     pdf.add_page()
@@ -198,10 +198,15 @@ def create_manual():
     pdf.section_title("접속 URL")
     pdf.set_font("Malgun", "B", 12)
     pdf.set_text_color(59, 130, 246)
-    pdf.cell(0, 10, "https://ibkr-tax-calculator.onrender.com", ln=True)
+    pdf.cell(0, 10, "https://spotty-boats-boil.loca.lt", ln=True)
     pdf.ln(3)
     pdf.set_text_color(30, 30, 30)
-    pdf.body_text("위 주소를 브라우저 주소창에 입력하면 바로 사용할 수 있습니다.")
+    pdf.body_text(
+        "위 주소를 브라우저 주소창에 입력하면 바로 사용할 수 있습니다.\n"
+        "※ localtunnel 보안 정책상, 최초 접속 시 호스트 IP 입력을 요구하는 화면이 나타날 수 있습니다. "
+        "이때 아래의 터널 IP를 입력하고 제출(Submit)해 주세요.\n"
+        "  - 터널 IP: 147.46.162.99"
+    )
 
     pdf.section_title("사전 준비물")
     pdf.numbered_list([
@@ -234,7 +239,7 @@ def create_manual():
     pdf.section_title("3-1. 과세연도 선택")
     pdf.body_text(
         "화면 상단의 '과세연도 선택' 드롭다운에서 세금을 계산할 연도를 선택합니다. "
-        "예를 들어 2025년 5월에 확정신고를 한다면 '2024년'을 선택합니다. "
+        "예를 들어 2026년 5월에 확정신고를 한다면 '2025년'을 선택하거나, 현재 연도(2026년)를 선택하여 중간 가계산(시뮬레이션)을 해볼 수 있습니다. "
         "선택한 연도에 발생한 매도 거래만 과세 대상으로 계산됩니다."
     )
 
@@ -431,7 +436,7 @@ def create_manual():
          "다른 증권사의 파일은 IBKR 형식에 맞게 변환해야 합니다."),
 
         ("여러 연도의 파일을 동시에 올려도 되나요?",
-         "네, 반드시 그렇게 하시는 것을 권장합니다. 2022~2025년 거래 파일을 모두 올리면 "
+         "네, 반드시 그렇게 하시는 것을 권장합니다. 2022~2026년 거래 파일을 모두 올리면 "
          "FIFO 매칭이 가장 정확합니다. 중복 거래는 자동으로 제거됩니다."),
 
         ("환율이 조회되지 않는 날이 있으면 어떻게 되나요?",

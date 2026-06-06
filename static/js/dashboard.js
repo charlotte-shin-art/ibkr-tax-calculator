@@ -181,7 +181,7 @@ export class Dashboard {
         if (!tbody) return;
 
         const f = TaxCalculator.formatKRW;
-        const fu = TaxCalculator.formatUSD;
+        const fp = TaxCalculator.formatPrice;
 
         tbody.innerHTML = '';
 
@@ -189,17 +189,19 @@ export class Dashboard {
             const gain = parseInt(lot.gainKRW, 10);
             const gainClass = gain >= 0 ? 'positive' : 'negative';
             const gainSign = gain >= 0 ? '+' : '-';
+            const cur = lot.currency || 'USD';
 
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>${escapeHTML(lot.ticker)}</td>
+                <td class="text-center" style="font-weight: 600; color: ${cur === 'EUR' ? 'var(--accent-gold)' : 'var(--accent-emerald)'}">${escapeHTML(cur)}</td>
                 <td class="text-center">${escapeHTML(lot.matchQty)}</td>
                 <td>${escapeHTML(lot.buyDate)}</td>
-                <td class="text-right">${fu(lot.buyPriceUSD)}</td>
+                <td class="text-right">${fp(lot.buyPriceUSD, cur)}</td>
                 <td class="text-right">${formatFxRate(lot.buyFxRate)}</td>
                 <td class="text-right">₩${f(lot.buyCostKRW)}</td>
                 <td>${escapeHTML(lot.sellDate)}</td>
-                <td class="text-right">${fu(lot.sellPriceUSD)}</td>
+                <td class="text-right">${fp(lot.sellPriceUSD, cur)}</td>
                 <td class="text-right">${formatFxRate(lot.sellFxRate)}</td>
                 <td class="text-right">₩${f(lot.sellRevenueKRW)}</td>
                 <td class="text-right ${gainClass}">${gainSign}₩${f(lot.gainKRW)}</td>
@@ -216,7 +218,7 @@ export class Dashboard {
         if (tfoot) {
             tfoot.innerHTML = `
                 <tr>
-                    <td colspan="5">합계</td>
+                    <td colspan="6">합계</td>
                     <td class="text-right">₩${f(result.totalBuyCostKRW)}</td>
                     <td colspan="3"></td>
                     <td class="text-right">₩${f(result.totalSellRevenueKRW)}</td>
@@ -244,21 +246,24 @@ export class Dashboard {
 
         collapsible.style.display = '';
         const f = TaxCalculator.formatKRW;
-        const fu = TaxCalculator.formatUSD;
+        const fp = TaxCalculator.formatPrice;
 
         let html = '<div class="table-container"><table class="data-table"><thead><tr>';
-        html += '<th>종목</th><th>매수일</th><th class="text-center">잔여수량</th>';
-        html += '<th class="text-right">매수가($)</th><th class="text-right">매수환율</th>';
+        html += '<th>종목</th><th class="text-center">통화</th><th>매수일</th><th class="text-center">잔여수량</th>';
+        html += '<th class="text-right">1주당 단가</th><th class="text-right">매수환율</th>';
         html += '<th class="text-right">취득원가(₩)</th>';
         html += '</tr></thead><tbody>';
 
         for (const [ticker, lots] of Object.entries(remaining)) {
             for (const lot of lots) {
+                const cur = lot.currency || 'USD';
+                const curColor = cur === 'USD' ? 'var(--accent-emerald)' : 'var(--accent-gold)';
                 html += `<tr>
                     <td>${escapeHTML(ticker)}</td>
+                    <td class="text-center" style="font-weight: 600; color: ${curColor}">${escapeHTML(cur)}</td>
                     <td>${escapeHTML(lot.buyDate)}</td>
                     <td class="text-center">${escapeHTML(lot.quantity)}</td>
-                    <td class="text-right">${fu(lot.priceUSD)}</td>
+                    <td class="text-right">${fp(lot.priceUSD, cur)}</td>
                     <td class="text-right">${formatFxRate(lot.fxRate)}</td>
                     <td class="text-right">₩${f(lot.costKRW)}</td>
                 </tr>`;

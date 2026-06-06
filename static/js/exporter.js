@@ -3,16 +3,15 @@
  * ====================================
  * 계산 결과를 퍼스트원 세무법인 양식에 정확히 맞춘 Excel과 상세 CSV로 내보냅니다.
  *
- * 퍼스트원 세무법인 양식 구조 (분석 결과):
- *   시트 "계산내역": B2~N22
+ * 퍼스트원 세무법인 양식 구조 (분석 결과 + 다중 통화 확장):
+ *   시트 "계산내역": B2~O22
  *   - Row 2: 성명
  *   - Row 3: 생년월일
  *   - Row 4: 휴대폰번호
- *   - Row 5: 헤더 (ⓐ종목, ⓑ종목코드, ⓒ양도주식수, 매도일자, 매도금액($), 기준환율, ⓓ양도가액 합계(원), 취득일자, 기준환율(원), 취득가액($), ⓔ취득가액 합계(원), ⓕ필요경비(원), 양도소득금액(ⓓ-ⓔ-ⓕ))
+ *   - Row 5: 헤더 (ⓐ종목, ⓑ종목코드, ⓒ양도주식수, 매도일자, 통화, 1주당 매도단가, 기준환율, ⓓ양도가액 합계(원), 취득일자, 기준환율(원), 1주당 취득단가, ⓔ취득가액 합계(원), ⓕ필요경비(원), 양도소득금액(ⓓ-ⓔ-ⓕ))
  *   - Row 6~20: 데이터 (최대 15건)
  *   - Row 21: 합계
  *
- *   열 너비: B=13.25, C=20.75, D=13, E=12.75, F=11.375, G=9, H=19.25, I=12.75, J=12.375, K=11.375, L=19.25, M=14.375, N=22.375
  *   행 높이: 24.95
  *
  * 의존성: SheetJS (XLSX 전역 객체)
@@ -60,19 +59,20 @@ export class Exporter {
         wsData.push(['', '생년월일', userInfo.birthdate || '']);
         wsData.push(['', '휴대폰번호', userInfo.phone || '']);
 
-        // Row 5: 헤더 (양식과 정확히 일치)
+        // Row 5: 헤더 (다중 통화 지원: 통화 코드 열 추가)
         wsData.push([
             '',
             'ⓐ종목',
             'ⓑ종목코드',
             'ⓒ양도주식수',
             '매도일자',
-            '매도금액($)',
+            '통화',
+            '1주당 매도단가',
             '기준환율',
             'ⓓ양도가액 합계(원)',
             '취득일자',
             '기준환율(원)',
-            '취득가액($)',
+            '1주당 취득단가',
             'ⓔ취득가액 합계(원)',
             'ⓕ필요경비(원)',
             '양도소득금액(ⓓ-ⓔ-ⓕ)',
@@ -102,6 +102,10 @@ export class Exporter {
             'INTC': '인텔', 'CSCO': '시스코', 'DIS': '디즈니',
             'QCOM': '퀄컴', 'PYPL': '페이팔', 'BA': '보잉',
             'NKE': '나이키', 'SBUX': '스타벅스',
+            // 유럽 상장 종목 (EUR 등)
+            'RMS': '에르메스', 'MC': 'LVMH', 'TTE': '토탈에너지',
+            'SAP': 'SAP', 'SIE': '지멘스', 'AIR': '에어버스',
+            'OR': '로레알', 'SAN': '사노피', 'ASML': 'ASML',
         };
 
         let totalSellQty = 0;
@@ -129,6 +133,7 @@ export class Exporter {
                 const buyCostKRW = parseInt(lot.buyCostKRW, 10);
                 const expenseKRW = parseInt(lot.expenseKRW, 10);
                 const gainKRW = parseInt(lot.gainKRW, 10);
+                const cur = lot.currency || 'USD';
 
                 totalSellQty += sellQty;
                 totalSellKRW += sellRevenueKRW;
@@ -136,21 +141,20 @@ export class Exporter {
                 totalCommKRW += expenseKRW;
                 totalGainKRW += gainKRW;
 
-                // 매도금액($) = 주당매도가 * 수량 (총 매도대금)
-                const sellAmountUSD = sellPriceUSD * sellQty;
-
+                // 1주당 단가 그대로 출력 + 통화 코드 추가
                 wsData.push([
                     '',
                     tickerNames[ticker] || ticker,
                     ticker,
                     sellQty,
                     formatDateMMDDYYYY(lot.sellDate),
-                    Math.round(sellAmountUSD * 1000000) / 1000000,  // 소수점 유지
+                    cur,             // 통화 코드 (USD, EUR 등)
+                    sellPriceUSD,    // 1주당 매도단가
                     sellFxRate,
                     sellRevenueKRW,
                     formatDateMMDDYYYY(lot.buyDate),
                     buyFxRate,
-                    Math.round(buyPriceUSD * sellQty * 1000000) / 1000000,
+                    buyPriceUSD,     // 1주당 취득단가
                     buyCostKRW,
                     expenseKRW,
                     gainKRW,
@@ -162,7 +166,7 @@ export class Exporter {
         const dataRows = Object.values(lotsByTicker).reduce((sum, lots) => sum + lots.length, 0);
         if (dataRows < 15) {
             for (let i = dataRows; i < 15; i++) {
-                wsData.push([]);
+                wsData.push(Array(15).fill(''));
             }
         }
 
@@ -173,6 +177,7 @@ export class Exporter {
             '',
             totalSellQty,
             '',
+            '',  // 통화
             '',
             '',
             totalSellKRW,
@@ -186,22 +191,23 @@ export class Exporter {
 
         const ws = XLSX.utils.aoa_to_sheet(wsData);
 
-        // 열 너비 설정 (양식과 정확히 일치)
+        // 열 너비 설정 (통화 열 추가로 인해 1열 추가)
         ws['!cols'] = [
             { wch: 9 },       // A (빈 여백)
             { wch: 13.25 },   // B 종목
             { wch: 20.75 },   // C 종목코드
             { wch: 13 },      // D 양도주식수
             { wch: 12.75 },   // E 매도일자
-            { wch: 11.375 },  // F 매도금액($)
-            { wch: 9 },       // G 기준환율
-            { wch: 19.25 },   // H 양도가액
-            { wch: 12.75 },   // I 취득일자
-            { wch: 12.375 },  // J 기준환율(원)
-            { wch: 11.375 },  // K 취득가액($)
-            { wch: 19.25 },   // L 취득가액 합계
-            { wch: 14.375 },  // M 필요경비
-            { wch: 22.375 },  // N 양도소득금액
+            { wch: 7 },       // F 통화
+            { wch: 11.375 },  // G 매도단가
+            { wch: 9 },       // H 기준환율
+            { wch: 19.25 },   // I 양도가액
+            { wch: 12.75 },   // J 취득일자
+            { wch: 12.375 },  // K 기준환율(원)
+            { wch: 11.375 },  // L 취득단가
+            { wch: 19.25 },   // M 취득가액 합계
+            { wch: 14.375 },  // N 필요경비
+            { wch: 22.375 },  // O 양도소득금액
         ];
 
         // 행 높이 설정 (양식과 일치: 24.95, 실제 행 수에 맞게 동적 적용)
@@ -218,8 +224,8 @@ export class Exporter {
             ['FIFO 매칭 상세 내역'],
             [],
             [
-                '종목', '매칭수량', '매수일', '매수가(USD)', '매수환율',
-                '취득가액(KRW)', '매도일', '매도가(USD)', '매도환율',
+                '종목', '통화', '매칭수량', '매수일', '1주당 매수단가', '매수환율',
+                '취득가액(KRW)', '매도일', '1주당 매도단가', '매도환율',
                 '양도가액(KRW)', '필요경비(KRW)', '양도소득(KRW)', '환율영향(KRW)',
             ],
         ];
@@ -227,6 +233,7 @@ export class Exporter {
         for (const lot of result.matchedLots) {
             detailData.push([
                 lot.ticker,
+                lot.currency || 'USD',
                 parseFloat(lot.matchQty),
                 lot.buyDate,
                 parseFloat(lot.buyPriceUSD),
@@ -243,7 +250,7 @@ export class Exporter {
         }
 
         const ws2 = XLSX.utils.aoa_to_sheet(detailData);
-        ws2['!cols'] = Array(13).fill({ wch: 16 });
+        ws2['!cols'] = Array(14).fill({ wch: 16 });
         XLSX.utils.book_append_sheet(wb, ws2, 'FIFO상세');
 
         // ===== 시트 4: 요약 =====
@@ -284,14 +291,15 @@ export class Exporter {
      */
     static exportDetailCSV(result) {
         const headers = [
-            '종목', '매칭수량', '매수일', '매수가(USD)', '매수수수료(USD)',
-            '매수환율', '취득가액(KRW)', '매도일', '매도가(USD)',
-            '매도수수료(USD)', '매도환율', '양도가액(KRW)',
+            '종목', '통화', '매칭수량', '매수일', '1주당 매수단가', '매수수수료',
+            '매수환율', '취득가액(KRW)', '매도일', '1주당 매도단가',
+            '매도수수료', '매도환율', '양도가액(KRW)',
             '필요경비(KRW)', '양도소득금액(KRW)', '환율영향(KRW)',
         ];
 
         const rows = result.matchedLots.map(lot => [
             lot.ticker,
+            lot.currency || 'USD',
             lot.matchQty,
             lot.buyDate,
             lot.buyPriceUSD,
@@ -314,7 +322,7 @@ export class Exporter {
             row.map(cell => `"${cell}"`).join(',')
         ).join('\n');
 
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8-sig' });
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -350,7 +358,7 @@ export class Exporter {
             row.map(cell => `"${cell}"`).join(',')
         ).join('\n');
 
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8-sig' });
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;

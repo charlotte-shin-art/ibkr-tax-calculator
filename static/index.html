@@ -90,7 +90,8 @@
                     <div>
                         <strong>한국 세법상 환율 적용 규정 (소득세법 제97조)</strong><br>
                         해외주식 양도소득세는 <strong>매수일의 매매기준율</strong>로 취득가액을, <strong>매도일의 매매기준율</strong>로 양도가액을 각각 원화 환산하여 계산합니다.
-                        이는 실제 환전 여부와 무관한 법적 의무사항입니다. 이 도구는 한국수출입은행 공식 매매기준율을 자동 적용합니다.
+                        이는 실제 환전 여부와 무관한 법적 의무사항입니다. 이 도구는 한국수출입은행 공식 매매기준율을 자동 적용합니다.<br>
+                        <strong>다중 통화 지원:</strong> USD(달러), EUR(유로) 등 각 거래 통화에 맞는 환율이 자동 적용됩니다.
                     </div>
                 </div>
 
@@ -99,6 +100,7 @@
                     <div class="config-group">
                         <label class="config-label" for="tax-year-select">과세연도 선택</label>
                         <select id="tax-year-select" class="config-select">
+                            <option value="2026">2026년 (중간 가계산)</option>
                             <option value="2025">2025년</option>
                             <option value="2024">2024년</option>
                             <option value="2023">2023년</option>
@@ -158,7 +160,7 @@
                         Client Portal > Performance & Reports > Flex Queries에서
                         Trades 섹션을 선택하여 CSV로 내보내면 더 정확한 파싱이 가능합니다.
                         기본 Activity Statement CSV도 지원합니다.<br><br>
-                        <strong>다중 연도 팁:</strong> 2022~2025년 전체 기간의 거래 파일을 모두 올리면
+                        <strong>다중 연도 팁:</strong> 2022년~현재 연도 전체 기간의 거래 파일을 모두 올리면
                         이전 연도 매수분이 FIFO로 자동 매칭됩니다.
                     </div>
                 </div>
@@ -180,8 +182,9 @@
                                 <th class="text-center">구분</th>
                                 <th>거래일</th>
                                 <th class="text-center">수량</th>
-                                <th class="text-right">가격 (USD)</th>
-                                <th class="text-right">수수료 (USD)</th>
+                                <th class="text-right">1주당 단가</th>
+                                <th class="text-right">수수료</th>
+                                <th class="text-center">통화</th>
                                 <th class="text-center">대상</th>
                             </tr>
                         </thead>
@@ -215,9 +218,10 @@
                 <div class="info-banner warning" style="margin-top: var(--space-md);">
                     <span class="info-banner-icon">⚠️</span>
                     <div>
-                        <strong>한국수출입은행 API 사용</strong><br>
+                        <strong>한국수출입은행 API 사용 (다중 통화 지원)</strong><br>
                         공식 매매기준율(deal_bas_r)을 조회합니다.
-                        공휴일/주말은 직전 영업일 환율이 자동 적용됩니다.
+                        공휴일/주말은 직전 영업일 환율이 자동 적용됩니다.<br>
+                        <strong>USD/EUR/GBP 등 각 거래 통화에 맞는 환율이 자동으로 매칭됩니다.</strong>
                     </div>
                 </div>
             </section>
@@ -293,13 +297,14 @@
                                     <thead>
                                         <tr>
                                             <th>종목</th>
+                                            <th class="text-center">통화</th>
                                             <th class="text-center">수량</th>
                                             <th>매수일</th>
-                                            <th class="text-right">매수가($)</th>
+                                            <th class="text-right">1주당 매수단가</th>
                                             <th class="text-right">매수환율</th>
                                             <th class="text-right">취득가액(₩)</th>
                                             <th>매도일</th>
-                                            <th class="text-right">매도가($)</th>
+                                            <th class="text-right">1주당 매도단가</th>
                                             <th class="text-right">매도환율</th>
                                             <th class="text-right">양도가액(₩)</th>
                                             <th class="text-right">손익(₩)</th>

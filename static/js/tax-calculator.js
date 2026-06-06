@@ -1,10 +1,10 @@
 /**
- * Tax Calculator v2 - 세금 계산 오케스트레이터
- * ==========================================
+ * Tax Calculator v2 - 세금 계산 오케스트레이터 (다중 통화 지원)
+ * ============================================================
  * 파싱된 거래 데이터 -> 환율 조회 -> FIFO 매칭 -> 세금 계산까지
  * 전체 파이프라인을 조율합니다.
  *
- * v2: 과세연도(taxYear) 필터링 지원
+ * v2.1: 다중 통화 지원 (USD, EUR 등)
  *
  * 한국 해외주식 양도소득세 계산 규정:
  *  - 양도소득금액 = 양도가액(KRW) - 취득가액(KRW) - 필요경비(KRW)
@@ -16,6 +16,12 @@
 
 import { FIFOEngine } from './fifo-engine.js';
 import { FXClient } from './fx-client.js';
+
+/** 통화 기호 매핑 */
+const CURRENCY_SYMBOLS = {
+    USD: '$', EUR: '€', GBP: '£', JPY: '¥', CHF: 'CHF',
+    HKD: 'HK$', CNY: '¥', AUD: 'A$', CAD: 'C$', SGD: 'S$',
+};
 
 export class TaxCalculator {
     constructor() {
@@ -45,30 +51,58 @@ export class TaxCalculator {
 
         const D = Decimal;
 
-        // Step 1: 거래 날짜 추출
-        onProgress('dates', '거래 날짜 추출 중...');
-        const tradeDates = FXClient.extractDatesFromTrades(trades);
-        onProgress('dates', `${tradeDates.length}개 거래일 확인`);
+        // Step 1: 거래 날짜 및 통화 추출
+        onProgress('dates', '거래 날짜 및 통화 추출 중...');
+        const { dates: tradeDates, currencies: rawCurrencies } = FXClient.extractDatesAndCurrencies(trades);
+        // 통화가 비었으면 USD 기본값 보장 (방어 로직)
+        const currencies = rawCurrencies.length > 0 ? rawCurrencies : ['USD'];
+        const isMultiCurrency = currencies.length > 1;
+        onProgress('dates', `${tradeDates.length}개 거래일, ${currencies.join('/')} 통화 확인`);
 
-        // Step 2: 환율 일괄 조회
-        onProgress('fx', '환율 조회 시작...');
-        const fxRates = await this.fxClient.getRatesBatch(
+        // Step 2: 환율 일괄 조회 (다중 통화 포함)
+        const fxMsg = isMultiCurrency
+            ? `환율 조회 시작... (${currencies.join(', ')} 각각 거래일별 매매기준율 적용)`
+            : '환율 조회 시작...';
+        onProgress('fx', fxMsg);
+        const rawFxRates = await this.fxClient.getRatesBatch(
             tradeDates,
             (completed, total, msg) => {
                 onProgress('fx', msg, { completed, total });
-            }
+            },
+            currencies,
         );
 
-        // 환율 조회 실패 확인
-        const failedDates = Object.entries(fxRates)
-            .filter(([_, v]) => v.error)
-            .map(([k, v]) => `${k}: ${v.error}`);
-
-        if (failedDates.length > 0) {
-            onProgress('fx-warning', `${failedDates.length}개 날짜 환율 조회 실패`);
+        // 다중 통화 결과를 통합 구조로 변환:
+        // { dateYMD: { currency: rateData } }
+        const fxRates = {};
+        if (isMultiCurrency) {
+            // 이미 { date: { USD: {...}, EUR: {...} } } 구조
+            for (const [date, currencyRates] of Object.entries(rawFxRates)) {
+                fxRates[date] = currencyRates;
+            }
+        } else {
+            // 단일 통화: { date: rateData } -> { date: { USD: rateData } }
+            const singleCurrency = currencies[0] || 'USD';
+            for (const [date, rateData] of Object.entries(rawFxRates)) {
+                fxRates[date] = { [singleCurrency]: rateData };
+            }
         }
 
-        // Step 3: FIFO 매칭 (과세연도 필터링 적용)
+        // 환율 조회 실패 확인
+        const failedDates = [];
+        for (const [date, currencyRates] of Object.entries(fxRates)) {
+            for (const [cur, data] of Object.entries(currencyRates)) {
+                if (data && data.error) {
+                    failedDates.push(`${date}/${cur}: ${data.error}`);
+                }
+            }
+        }
+
+        if (failedDates.length > 0) {
+            onProgress('fx-warning', `${failedDates.length}개 날짜/통화 환율 조회 실패`);
+        }
+
+        // Step 3: FIFO 매칭 (과세연도 필터링 적용, 다중 통화 지원)
         onProgress('fifo', 'FIFO 선입선출 매칭 중...');
         const fifoResult = this.fifoEngine.process(trades, fxRates, { taxYear });
         onProgress('fifo', `${fifoResult.matchedLots.length}개 매칭 완료 (${taxYear || '전체'}년도)`);
@@ -132,9 +166,10 @@ export class TaxCalculator {
             tradeCount: trades.length,
             matchedLotCount: fifoResult.matchedLots.length,
             tickerCount: Object.keys(tickerSummary).length,
+            currencies,
             warnings: [
                 ...fifoResult.warnings,
-                ...(failedDates.length > 0 ? [`환율 조회 실패 날짜: ${failedDates.join(', ')}`] : []),
+                ...(failedDates.length > 0 ? [`환율 조회 실패: ${failedDates.join(', ')}`] : []),
             ],
 
             // 원본
@@ -156,11 +191,33 @@ export class TaxCalculator {
     }
 
     /**
-     * USD 금액을 포맷팅합니다 (예: "$1,234.56")
+     * USD 금액을 포맷팅합니다 (예: "$1,234.56") - 하위 호환
      */
     static formatUSD(amount) {
         const num = parseFloat(amount);
         if (isNaN(num)) return '$0.00';
         return '$' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
+
+    /**
+     * 통화에 맞는 금액을 포맷팅합니다 (예: "$1,234.56", "€987.65")
+     * @param {number|string} amount - 금액
+     * @param {string} currency - 통화 코드 (기본값: 'USD')
+     */
+    static formatPrice(amount, currency = 'USD') {
+        const num = parseFloat(amount);
+        if (isNaN(num)) return `${CURRENCY_SYMBOLS[currency] || currency}0.00`;
+        const symbol = CURRENCY_SYMBOLS[currency] || currency + ' ';
+        return symbol + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    /**
+     * 통화 기호를 반환합니다.
+     * @param {string} currency - 통화 코드
+     * @returns {string} 통화 기호
+     */
+    static getCurrencySymbol(currency) {
+        return CURRENCY_SYMBOLS[currency] || currency;
+    }
 }
+

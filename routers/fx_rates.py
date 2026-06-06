@@ -15,6 +15,7 @@ router = APIRouter(prefix="/api", tags=["FX Rates"])
 class BatchRateRequest(BaseModel):
     """일괄 환율 조회 요청"""
     dates: list[str]  # YYYYMMDD 형식 날짜 목록
+    currencies: list[str] | None = None  # 통화 코드 목록 (기본값: ["USD"])
 
 
 @router.get("/fx-rate")
@@ -26,8 +27,13 @@ async def get_fx_rate(
         pattern=r"^\d{8}$",
         examples=["20250118"],
     ),
+    currency: str = Query(
+        "USD",
+        description="통화 코드 (USD, EUR, JPY 등)",
+        examples=["USD", "EUR"],
+    ),
 ):
-    """단일 날짜의 USD/KRW 매매기준율 조회.
+    """특정 날짜의 매매기준율 조회 (다중 통화 지원).
 
     공휴일/주말인 경우 직전 영업일 환율을 자동으로 반환합니다.
     """
@@ -38,13 +44,13 @@ async def get_fx_rate(
             detail="환율 서비스 미초기화: .env 파일에 EXIMBANK_API_KEY를 설정해주세요.",
         )
     try:
-        result = await eximbank.get_usd_krw_rate(date)
+        result = await eximbank.get_rate_for_currency(date, currency.upper())
         return {
             "success": True,
             "data": result,
         }
     except Exception as e:
-        logger.error(f"환율 조회 실패 ({date}): {e}")
+        logger.error(f"환율 조회 실패 ({date}/{currency}): {e}")
         raise HTTPException(
             status_code=502,
             detail=f"환율 조회 실패: {str(e)}",
@@ -56,9 +62,10 @@ async def get_fx_rates_batch(
     request: Request,
     body: BatchRateRequest,
 ):
-    """여러 날짜의 USD/KRW 매매기준율 일괄 조회.
+    """여러 날짜의 매매기준율 일괄 조회 (다중 통화 지원).
 
     최대 100개 날짜까지 한 번에 조회 가능합니다.
+    currencies 미지정 시 USD만 조회합니다.
     """
     if len(body.dates) > 100:
         raise HTTPException(
@@ -82,7 +89,7 @@ async def get_fx_rates_batch(
             detail="환율 서비스 미초기화: .env 파일에 EXIMBANK_API_KEY를 설정해주세요.",
         )
     try:
-        results = await eximbank.get_rates_batch(body.dates)
+        results = await eximbank.get_rates_batch(body.dates, body.currencies)
         return {
             "success": True,
             "data": results,
